@@ -1570,7 +1570,11 @@ body.ait-lock{overflow:hidden}
         <div class="ait-group-title">模型参数 <em>按需微调</em></div>
         <div class="ait-two">
           <div class="ait-field" style="margin-bottom:8px"><label>温度（0–2）</label><input class="input" id="aiTemp" type="number" min="0" max="2" step="0.1" inputmode="decimal"></div>
-          <div class="ait-field" style="margin-bottom:8px"><label>最大输出（256–16384）</label><input class="input" id="aiMaxTokens" type="number" min="256" max="16384" step="512" inputmode="numeric"></div>
+          <div class="ait-field" style="margin-bottom:8px"><label>最大输出（256–65536）</label><input class="input" id="aiMaxTokens" type="number" min="256" max="65536" step="512" inputmode="numeric"></div>
+        </div>
+        <div class="ait-field" style="margin-bottom:8px">
+          <label class="ait-check" style="margin-top:0"><input type="checkbox" id="aiDeepThink"> 深度思考（更准但更慢，默认关闭）</label>
+          <div class="ait-hintline">开启后模型先推理再作答，适合压轴题；仅对 DeepSeek 接口生效，思考过程会占用「最大输出」额度。</div>
         </div>
         <div class="ait-field" style="margin-bottom:0"><label>超时（秒，15–180）</label><input class="input" id="aiTimeout" type="number" min="15" max="180" step="5" inputmode="numeric"></div>
       </div>
@@ -5510,7 +5514,7 @@ const AIT = (()=>{
   const PS_TOKEN='jiuke_ai_ptoken';
   const LS_QUOTA='jiuke_ai_quota_v1';
   const LIMITS={files:3,fileMB:10,chars:12000,msgChars:16000,history:12,msgs:40,timeout:90000,
-    tpl:8000,maxTokens:8192,maxTokensCap:16384,tempMax:2,dailyMax:200,pinFails:5,pinLock:60000};
+    tpl:8000,maxTokens:16384,maxTokensCap:65536,tempMax:2,dailyMax:200,pinFails:5,pinLock:60000};
   const PRESETS={
     deepseek:{base:'https://api.deepseek.com',model:'deepseek-flash'},
     moonshot:{base:'https://api.moonshot.cn/v1',model:'moonshot-v1-8k'},
@@ -5581,7 +5585,7 @@ const AIT = (()=>{
     return {
       mode:'direct',preset:'deepseek',baseUrl:PRESETS.deepseek.base,model:PRESETS.deepseek.model,keyRemember:false,
       enabled:true,subjects:allSubjects(),dailyLimit:30,temperature:0.3,
-      maxTokens:LIMITS.maxTokens,timeoutMs:LIMITS.timeout,promptTemplate:'',redact:true,
+      maxTokens:LIMITS.maxTokens,deepThink:false,timeoutMs:LIMITS.timeout,promptTemplate:'',redact:true,
       pinHash:'',pinSalt:'',pinMode:''
     };
   }
@@ -5619,8 +5623,9 @@ const AIT = (()=>{
     c.redact=c.redact!==false;
     c.dailyLimit=Math.round(clampNum(c.dailyLimit,0,LIMITS.dailyMax,30));
     c.temperature=clampNum(c.temperature,0,LIMITS.tempMax,0.3);
-    /* 一次性迁移：旧版上限锁在 2048，DeepSeek 思考模式会把它整段吃掉导致正文为空 */
-    if(c.cfgRev!==2){ if(!(Number(c.maxTokens)>2048)) c.maxTokens=LIMITS.maxTokens; c.cfgRev=2; }
+    c.deepThink=c.deepThink===true;
+    /* 一次性迁移：旧版默认上限 2048/8192，DeepSeek 默认思考会把额度整段吃掉导致正文为空 */
+    if(c.cfgRev!==3){ if(!(Number(c.maxTokens)>8192)) c.maxTokens=LIMITS.maxTokens; c.cfgRev=3; }
     c.maxTokens=Math.round(clampNum(c.maxTokens,256,LIMITS.maxTokensCap,LIMITS.maxTokens));
     c.timeoutMs=Math.round(clampNum(c.timeoutMs,15000,180000,LIMITS.timeout));
     c.promptTemplate=String(c.promptTemplate||'').slice(0,LIMITS.tpl);
@@ -5748,6 +5753,15 @@ const AIT = (()=>{
     if(!cfg||!cfg.baseUrl||!cfg.model) return false;
     if(cfg.mode==='direct'&&!getKey()) return false;
     return true;
+  }
+  /* DeepSeek 思考参数只发给官方接口（或明确选 DeepSeek 的服务商），避免第三方网关因未知字段报 400 */
+  function deepseekLike(c){
+    const b=String((c&&c.baseUrl)||'');
+    return (!!c&&c.preset==='deepseek')||/^https?:\/\/api\.deepseek\.com(\/|$)/i.test(b);
+  }
+  function thinkFields(c,on){
+    if(!deepseekLike(c)) return {};
+    return on?{thinking:{type:'enabled'},reasoning_effort:'low'}:{thinking:{type:'disabled'}};
   }
   function uidA(){ return 'a'+Date.now().toString(36)+Math.random().toString(36).slice(2,6); }
 
@@ -6318,6 +6332,7 @@ const AIT = (()=>{
     else body=md(m.content);
     const err=m.status==='error'?`<div class="ait-err">${esc((m.error&&m.error.text)||'请求失败，请重试')}</div>`:'';
     const stop=m.status==='stopped'?`<div class="ait-stopped">已停止生成${m.content?'，上方为已生成内容':''}</div>`:'';
+    const note=m.note?`<div class="ait-stopped">${esc(m.note)}</div>`:'';
     let cites='';
     if(m.cites&&m.cites.length){
       cites='<div class="ait-cites">'+m.cites.map((c,i)=>{
@@ -6334,7 +6349,7 @@ const AIT = (()=>{
       act=`<div class="ait-actions">${fix?`<button type="button" data-ait="fixmodel" data-mid="${esc(m.id)}">改模型</button>`:''}${toDirect?`<button type="button" data-ait="usedirect" data-mid="${esc(m.id)}">改用浏览器直连</button>`:''}${fixBase?`<button type="button" data-ait="fixbase" data-mid="${esc(m.id)}">改接口地址</button>`:''}<button type="button" data-ait="retry" data-mid="${esc(m.id)}">重试</button></div>`;
     }
     else if(m.status==='stopped'&&m.content) act=`<div class="ait-actions"><button type="button" data-ait="copy" data-mid="${esc(m.id)}">复制</button><button type="button" data-ait="retry" data-mid="${esc(m.id)}">重新生成</button></div>`;
-    return `<div class="ait-msg ai" data-mid="${esc(m.id)}"><div class="ait-av">师</div><div class="ait-bubble"><div class="ait-stream">${body}</div>${err}${stop}${cites}${act}</div></div>`;
+    return `<div class="ait-msg ai" data-mid="${esc(m.id)}"><div class="ait-av">师</div><div class="ait-bubble"><div class="ait-stream">${body}</div>${err}${stop}${note}${cites}${act}</div></div>`;
   }
   function render(){
     const body=$a('aiBody'); if(!body) return;
@@ -6673,13 +6688,30 @@ const AIT = (()=>{
     ctl=new AbortController();
     const timer=setTimeout(()=>{ timedOut=true; try{ ctl.abort(); }catch(e){} }, cfg.timeoutMs);
     try{
-      const payload={model:cfg.model,messages:buildMessages(s,history,sentContent,hits,ctxBlock,sentContent),
-        stream:true,temperature:cfg.temperature,max_tokens:cfg.maxTokens};
-      const out=await request(cfg,payload,(piece)=>{ reply.content+=piece; scheduleStream(reply); },ctl.signal,
-        null,()=>{ if(!reply.thinking){ reply.thinking=true; scheduleStream(reply); } });
-      if(!reply.content.trim()&&out&&out.finish==='length')
-        throw new Error('模型把输出额度用在了思考过程上，正文被截断。请打开「设置 → 模型参数 → 最大输出」，调到 8192 或更高后重试；若仍失败，请到模型服务商控制台确认账户额度');
+      const msgs=buildMessages(s,history,sentContent,hits,ctxBlock,sentContent);
+      const wantThink=!!cfg.deepThink&&deepseekLike(cfg);
+      const run=async(thinkOn)=>{
+        reply.content=''; reply.thinking=false; reply.note='';
+        const payload=Object.assign({model:cfg.model,messages:msgs,stream:true,temperature:cfg.temperature,max_tokens:cfg.maxTokens},
+          thinkFields(cfg,thinkOn));
+        return request(cfg,payload,(piece)=>{ reply.content+=piece; scheduleStream(reply); },ctl.signal,
+          null,()=>{ if(!reply.thinking){ reply.thinking=true; scheduleStream(reply); } });
+      };
+      let out=await run(wantThink);
+      /* 思考占满额度：自动关掉深度思考再试一次，避免把技术细节甩给学生 */
+      if(!reply.content.trim()&&wantThink&&out&&(out.finish==='length'||String(out.think||'').trim())){
+        reply.content=''; reply.thinking=false; render();
+        out=await run(false);
+        if(reply.content.trim()) reply.note='已自动关闭深度思考完成本次回答；需要更细推理可在设置中手动开启。';
+      }
+      if(!reply.content.trim()&&out&&out.finish==='length'){
+        let t=wantThink?'模型没有输出正文：思考过程占满了输出额度（已自动关闭深度思考重试一次）。':'模型没有输出正文：已达到最大输出额度。';
+        t+='请在「设置 → 模型参数」'+(wantThink?'关闭「深度思考」或':'')+'把「最大输出」调到 16384 以上后重试';
+        t+=cfg.mode==='proxy'?'；若使用代理，请让老师更新到新版代理':('；若仍失败，请到模型服务商控制台确认账户额度');
+        throw new Error(t);
+      }
       if(!reply.content.trim()) throw new Error('模型没有返回内容，请重试');
+      if(out&&out.finish==='length') reply.note='回答可能未完整：已达到最大输出额度，可调大「最大输出」后重试。';
       reply.status='done';
     }catch(e){
       const m=timedOut?{code:'timeout',text:'请求超时（'+Math.round(cfg.timeoutMs/1000)+' 秒），请重试或把题目拆短'}:(e&&e.name==='AbortError'?{code:'abort'}:mapError(e));
@@ -7006,6 +7038,7 @@ const AIT = (()=>{
     $a('aiDailyLimit').value=cfg.dailyLimit;
     $a('aiTemp').value=cfg.temperature;
     $a('aiMaxTokens').value=cfg.maxTokens;
+    $a('aiDeepThink').checked=!!cfg.deepThink;
     $a('aiTimeout').value=Math.round(cfg.timeoutMs/1000);
     $a('aiPromptTpl').value=cfg.promptTemplate||'';
     $a('aiRedact').checked=!!cfg.redact;
@@ -7030,12 +7063,13 @@ const AIT = (()=>{
     if(!subjects.length){ toast('请至少允许一个学科提问',false); return null; }
     const sec=clampNum($a('aiTimeout').value,15,180,90);
     return {
-      mode,preset,baseUrl,model,cfgRev:2,keyRemember:$a('aiRemember').checked,
+      mode,preset,baseUrl,model,cfgRev:3,keyRemember:$a('aiRemember').checked,
       enabled:$a('aiEnabled').checked,
       subjects,
       dailyLimit:Math.round(clampNum($a('aiDailyLimit').value,0,LIMITS.dailyMax,30)),
       temperature:clampNum($a('aiTemp').value,0,LIMITS.tempMax,0.3),
       maxTokens:Math.round(clampNum($a('aiMaxTokens').value,256,LIMITS.maxTokensCap,LIMITS.maxTokens)),
+      deepThink:$a('aiDeepThink').checked,
       timeoutMs:Math.round(sec*1000),
       promptTemplate:$a('aiPromptTpl').value.slice(0,LIMITS.tpl),
       redact:$a('aiRedact').checked
@@ -7071,7 +7105,8 @@ const AIT = (()=>{
     if(msg){ msg.textContent=''; msg.className='ait-hintline'; }
     try{
       const key=c.mode==='direct'?($a('aiKey').value.trim()||getKey()):'';
-      await request(c,{model:c.model,messages:[{role:'user',content:'请回复 ok'}],stream:false,max_tokens:5},null,null,{key:key,token:$a('aiProxyToken').value.trim()});
+      const probe=Object.assign({model:c.model,messages:[{role:'user',content:'请回复 ok'}],stream:false,max_tokens:32},thinkFields(c,false));
+      await request(c,probe,null,null,{key:key,token:$a('aiProxyToken').value.trim()});
       if(msg){ msg.textContent='连接成功：'+c.model+' 可用，可以开始提问了。'; msg.className='ait-hintline ok'; }
       cfgAutoFixed=false;
       hideFixRow();
