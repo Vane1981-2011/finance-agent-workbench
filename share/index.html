@@ -5619,6 +5619,8 @@ const AIT = (()=>{
     c.redact=c.redact!==false;
     c.dailyLimit=Math.round(clampNum(c.dailyLimit,0,LIMITS.dailyMax,30));
     c.temperature=clampNum(c.temperature,0,LIMITS.tempMax,0.3);
+    /* 一次性迁移：旧版上限锁在 2048，DeepSeek 思考模式会把它整段吃掉导致正文为空 */
+    if(c.cfgRev!==2){ if(!(Number(c.maxTokens)>2048)) c.maxTokens=LIMITS.maxTokens; c.cfgRev=2; }
     c.maxTokens=Math.round(clampNum(c.maxTokens,256,LIMITS.maxTokensCap,LIMITS.maxTokens));
     c.timeoutMs=Math.round(clampNum(c.timeoutMs,15000,180000,LIMITS.timeout));
     c.promptTemplate=String(c.promptTemplate||'').slice(0,LIMITS.tpl);
@@ -7028,7 +7030,7 @@ const AIT = (()=>{
     if(!subjects.length){ toast('请至少允许一个学科提问',false); return null; }
     const sec=clampNum($a('aiTimeout').value,15,180,90);
     return {
-      mode,preset,baseUrl,model,keyRemember:$a('aiRemember').checked,
+      mode,preset,baseUrl,model,cfgRev:2,keyRemember:$a('aiRemember').checked,
       enabled:$a('aiEnabled').checked,
       subjects,
       dailyLimit:Math.round(clampNum($a('aiDailyLimit').value,0,LIMITS.dailyMax,30)),
