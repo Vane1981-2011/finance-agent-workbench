@@ -1570,7 +1570,7 @@ body.ait-lock{overflow:hidden}
         <div class="ait-group-title">模型参数 <em>按需微调</em></div>
         <div class="ait-two">
           <div class="ait-field" style="margin-bottom:8px"><label>温度（0–2）</label><input class="input" id="aiTemp" type="number" min="0" max="2" step="0.1" inputmode="decimal"></div>
-          <div class="ait-field" style="margin-bottom:8px"><label>最大输出（≤2048）</label><input class="input" id="aiMaxTokens" type="number" min="256" max="2048" step="128" inputmode="numeric"></div>
+          <div class="ait-field" style="margin-bottom:8px"><label>最大输出（256–16384）</label><input class="input" id="aiMaxTokens" type="number" min="256" max="16384" step="512" inputmode="numeric"></div>
         </div>
         <div class="ait-field" style="margin-bottom:0"><label>超时（秒，15–180）</label><input class="input" id="aiTimeout" type="number" min="15" max="180" step="5" inputmode="numeric"></div>
       </div>
@@ -5510,7 +5510,7 @@ const AIT = (()=>{
   const PS_TOKEN='jiuke_ai_ptoken';
   const LS_QUOTA='jiuke_ai_quota_v1';
   const LIMITS={files:3,fileMB:10,chars:12000,msgChars:16000,history:12,msgs:40,timeout:90000,
-    tpl:8000,maxTokens:2048,tempMax:2,dailyMax:200,pinFails:5,pinLock:60000};
+    tpl:8000,maxTokens:8192,maxTokensCap:16384,tempMax:2,dailyMax:200,pinFails:5,pinLock:60000};
   const PRESETS={
     deepseek:{base:'https://api.deepseek.com',model:'deepseek-flash'},
     moonshot:{base:'https://api.moonshot.cn/v1',model:'moonshot-v1-8k'},
@@ -5619,7 +5619,7 @@ const AIT = (()=>{
     c.redact=c.redact!==false;
     c.dailyLimit=Math.round(clampNum(c.dailyLimit,0,LIMITS.dailyMax,30));
     c.temperature=clampNum(c.temperature,0,LIMITS.tempMax,0.3);
-    c.maxTokens=Math.round(clampNum(c.maxTokens,256,LIMITS.maxTokens,LIMITS.maxTokens));
+    c.maxTokens=Math.round(clampNum(c.maxTokens,256,LIMITS.maxTokensCap,LIMITS.maxTokens));
     c.timeoutMs=Math.round(clampNum(c.timeoutMs,15000,180000,LIMITS.timeout));
     c.promptTemplate=String(c.promptTemplate||'').slice(0,LIMITS.tpl);
     c.pinHash=String(c.pinHash||'');
@@ -6312,7 +6312,7 @@ const AIT = (()=>{
       return `<div class="ait-msg user" data-mid="${esc(m.id)}"><div class="ait-bubble">${md(m.content)}${att}</div></div>`;
     }
     let body;
-    if(m.status==='loading') body=m.content?md(m.content)+'<span class="ait-caret"></span>':'<span class="ait-typing"><i></i><i></i><i></i></span>';
+    if(m.status==='loading') body=m.content?md(m.content)+'<span class="ait-caret"></span>':(m.thinking?'<span class="ait-typing">思考中…</span>':'<span class="ait-typing"><i></i><i></i><i></i></span>');
     else body=md(m.content);
     const err=m.status==='error'?`<div class="ait-err">${esc((m.error&&m.error.text)||'请求失败，请重试')}</div>`:'';
     const stop=m.status==='stopped'?`<div class="ait-stopped">已停止生成${m.content?'，上方为已生成内容':''}</div>`:'';
@@ -6539,7 +6539,7 @@ const AIT = (()=>{
     if(e&&(e.name==='TypeError'||/failed to fetch|networkerror|load failed/i.test(raw))) return {code:'network',text:'网络或跨域请求失败：请检查接口地址；分享版无法访问本机代理'};
     return {code:'unknown',text:raw||'请求失败，请重试'};
   }
-  async function request(c,payload,onDelta,signal,extra){
+  async function request(c,payload,onDelta,signal,extra,onThink){
     extra=extra||{};
     const url=endpoint(c);
     if(!url) throw new Error('接口地址未配置');
@@ -6570,13 +6570,17 @@ const AIT = (()=>{
     const ct=(res.headers.get('content-type')||'').toLowerCase();
     if(!res.body||ct.indexOf('application/json')>=0){
       const j=await res.json();
-      const txt=((j.choices&&j.choices[0]&&((j.choices[0].message&&j.choices[0].message.content)||j.choices[0].text))||'').trim();
+      const ch=(j.choices&&j.choices[0])||{};
+      const msg=ch.message||{};
+      const txt=String(msg.content||ch.text||'').trim();
+      const think=String(msg.reasoning_content||'').trim();
       if(txt&&onDelta) onDelta(txt);
-      return txt;
+      if(think&&onThink) onThink(think);
+      return {text:txt,think:think,finish:ch.finish_reason||''};
     }
     const reader=res.body.getReader();
     const dec=new TextDecoder();
-    let buf='', full='';
+    let buf='', full='', think='', finish='';
     while(true){
       const step=await reader.read();
       if(step.done) break;
@@ -6588,16 +6592,20 @@ const AIT = (()=>{
         if(!line||line.charAt(0)===':') continue;
         if(line.indexOf('data:')!==0) continue;
         const data=line.slice(5).trim();
-        if(data==='[DONE]') return full;
+        if(data==='[DONE]') return {text:full,think:think,finish:finish};
         try{
           const j=JSON.parse(data);
-          const d=j.choices&&j.choices[0]&&j.choices[0].delta;
+          const ch=j.choices&&j.choices[0];
+          const d=ch&&ch.delta;
+          if(ch&&ch.finish_reason) finish=ch.finish_reason;
+          const rc=(d&&d.reasoning_content)||'';
+          if(rc){ think+=rc; if(onThink) onThink(rc); }
           const piece=(d&&d.content)||'';
           if(piece){ full+=piece; if(onDelta) onDelta(piece); }
         }catch(e){}
       }
     }
-    return full;
+    return {text:full,think:think,finish:finish};
   }
   function scheduleStream(m){
     streamMsg=m;
@@ -6606,7 +6614,7 @@ const AIT = (()=>{
       rafId=0;
       const node=document.querySelector('[data-mid="'+streamMsg.id+'"] .ait-stream');
       if(node&&streamMsg.status==='loading'){
-        node.innerHTML=md(streamMsg.content)+'<span class="ait-caret"></span>';
+        node.innerHTML=streamMsg.content?md(streamMsg.content)+'<span class="ait-caret"></span>':(streamMsg.thinking?'<span class="ait-typing">思考中…</span>':'<span class="ait-typing"><i></i><i></i><i></i></span>');
         autoScroll();
       }
     });
@@ -6665,7 +6673,10 @@ const AIT = (()=>{
     try{
       const payload={model:cfg.model,messages:buildMessages(s,history,sentContent,hits,ctxBlock,sentContent),
         stream:true,temperature:cfg.temperature,max_tokens:cfg.maxTokens};
-      await request(cfg,payload,(piece)=>{ reply.content+=piece; scheduleStream(reply); },ctl.signal);
+      const out=await request(cfg,payload,(piece)=>{ reply.content+=piece; scheduleStream(reply); },ctl.signal,
+        null,()=>{ if(!reply.thinking){ reply.thinking=true; scheduleStream(reply); } });
+      if(!reply.content.trim()&&out&&out.finish==='length')
+        throw new Error('模型把输出额度用在了思考过程上，正文被截断。请打开「设置 → 模型参数 → 最大输出」，调到 8192 或更高后重试；若仍失败，请到模型服务商控制台确认账户额度');
       if(!reply.content.trim()) throw new Error('模型没有返回内容，请重试');
       reply.status='done';
     }catch(e){
@@ -7022,7 +7033,7 @@ const AIT = (()=>{
       subjects,
       dailyLimit:Math.round(clampNum($a('aiDailyLimit').value,0,LIMITS.dailyMax,30)),
       temperature:clampNum($a('aiTemp').value,0,LIMITS.tempMax,0.3),
-      maxTokens:Math.round(clampNum($a('aiMaxTokens').value,256,LIMITS.maxTokens,LIMITS.maxTokens)),
+      maxTokens:Math.round(clampNum($a('aiMaxTokens').value,256,LIMITS.maxTokensCap,LIMITS.maxTokens)),
       timeoutMs:Math.round(sec*1000),
       promptTemplate:$a('aiPromptTpl').value.slice(0,LIMITS.tpl),
       redact:$a('aiRedact').checked
