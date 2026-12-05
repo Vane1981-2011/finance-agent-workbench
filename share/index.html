@@ -408,6 +408,11 @@ mark{background:#f9e9b8;color:inherit;border-radius:2px;padding:0 1px}
 .up-drop b{font-size:13px;font-weight:600}
 .up-drop span{font-size:10.5px;color:#9ca094;margin-top:4px}
 .up-drop .browse{margin-top:12px;font-size:11px;color:var(--brand);border-bottom:1px solid #bcd6c9;padding-bottom:1px}
+.cam-bar{display:flex;align-items:center;gap:10px;border:1.5px dashed #d5d2c3;border-radius:14px;background:#fdfcf8;padding:13px 15px}
+.cam-bar .cb-ic{width:38px;height:38px;border-radius:11px;background:#fff;border:1px solid #e8e5da;display:grid;place-items:center;color:var(--brand);flex:none}
+.cam-bar .cb-copy{flex:1;min-width:0}
+.cam-bar .cb-copy b{display:block;font-size:12px;font-weight:600}
+.cam-bar .cb-copy span{display:block;font-size:9.5px;color:#9ca094;margin-top:3px}
 .up-side h4{font-size:11px;color:#8a8f83;font-weight:600;letter-spacing:.02em;margin-bottom:6px}
 .select,.input,textarea.input{
   width:100%;border:1px solid #e3e0d5;background:#fff;border-radius:9px;padding:9px 10px;font-size:12px;outline:0;transition:.15s;
@@ -1421,7 +1426,7 @@ body.ait-lock{overflow:hidden}
           上传错题资料
         </button>
         <div class="mini-actions">
-          <button class="mini-btn" id="btnCamera">
+          <button class="mini-btn" id="btnCamera" title="手机端直接调用相机；电脑上会打开文件选择器">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h3l1.5-2h7L17 8h3v10H4z"/><circle cx="12" cy="13" r="3"/></svg>
             批量拍照
           </button>
@@ -1480,7 +1485,7 @@ body.ait-lock{overflow:hidden}
 </div>
 
 <input type="file" id="fileInput" multiple accept="image/*,.pdf,.doc,.docx,.txt,.md,.csv,.json" style="display:none">
-<input type="file" id="cameraInput" accept="image/*" capture="environment" multiple style="display:none">
+<input type="file" id="cameraInput" accept="image/*" capture="environment" style="display:none">
 
 <div class="overlay" id="uploadOverlay"><div class="modal" id="uploadModal"></div></div>
 <div class="overlay" id="reviewOverlay"><div class="modal" id="reviewModal" style="width:min(620px,100%)"></div></div>
@@ -1514,6 +1519,7 @@ body.ait-lock{overflow:hidden}
   <button class="ait-scroll-pill" id="aiScrollPill" hidden type="button">回到底部 ↓</button>
   <div class="ait-foot">
     <div class="ait-ctx" id="aiCtx"></div>
+    <div class="ait-hintline" id="aiFileHint" role="status" aria-live="polite" hidden></div>
     <div class="ait-chips" id="aiChips"></div>
     <div class="ait-input-row">
       <button class="ait-attach" id="aiAttachBtn" title="添加附件" aria-label="添加附件">
@@ -2273,6 +2279,15 @@ function updateOcrUI(){
     el.innerHTML=`<span class="dot"></span><span>${st.t}</span>`;
   });
   document.querySelectorAll('[data-ocr-state]').forEach(el=>{ el.textContent=st.t; el.className='ocr-state '+st.cls; });
+  syncAiFileAccept();
+}
+// AI 教师附件：识别服务不可用时只放行文字类文件，避免引导用户做注定失败的操作
+function syncAiFileAccept(){
+  const el=document.getElementById('aiFile'); if(!el) return;
+  const textOnly='.txt,.md,.csv,.json,.docx';
+  const canOcr=ocrStatus.state==='online';
+  el.accept=canOcr?(textOnly+',image/*,.pdf'):textOnly;
+  el.title=canOcr?'支持文字文档、图片与 PDF':'当前仅支持文字类附件：图片 / PDF 需本机识别服务';
 }
 
 /* ---------------- OCR 服务设置 ---------------- */
@@ -3438,8 +3453,9 @@ function renderUpload(){
   const m=$('#uploadModal');
   let head='', body='', foot='';
   const isPaste=upload.mode==='paste';
+  const isCam=upload.mode==='camera';
   if(upload.step===1){
-    head=`<div class="modal-head"><div><h2>${isPaste?'粘贴错题文字':'上传错题资料'}</h2><p>${isPaste?'直接粘贴题目与解析，AI 自动拆分并归档':'支持笔记照片、试卷扫描件、Word / PDF / 文本文件'}</p></div><button class="close" data-act="closeUpload">${icon('close',18)}</button></div>`;
+    head=`<div class="modal-head"><div><h2>${isPaste?'粘贴错题文字':(isCam?'确认拍照内容':'上传错题资料')}</h2><p>${isPaste?'直接粘贴题目与解析，AI 自动拆分并归档':(isCam?'检查照片是否完整清晰，确认后开始识别与校对':'支持笔记照片、试卷扫描件、Word / PDF / 文本文件')}</p></div><button class="close" data-act="closeUpload">${icon('close',18)}</button></div>`;
     const side=`<div class="up-side">
       <div class="field"><h4>入库科目</h4><select class="select" id="upSubject">
         <option value="">自动识别科目</option>
@@ -3459,12 +3475,16 @@ function renderUpload(){
       ? `<div class="up-grid"><div><textarea class="input paste-area" id="pasteText" placeholder="粘贴示例：\n1. 已知函数 f(x)=x³-3x²+2，求其在区间 [-1,3] 上的最值。\n答案：最大值 2，最小值 -2。\n错因：求导后没有列表判断单调性。">${esc(upload.text)}</textarea></div>${side}</div>`
       : `<div class="up-grid">
           <div>
-            <div class="up-drop" id="upDrop">
+            ${isCam?`<div class="cam-bar">
+              <span class="cb-ic">${icon('camera',18)}</span>
+              <span class="cb-copy"><b>已拍 ${upload.files.length} 张</b><span>同一道题可连拍多页；看不清时删掉重拍即可</span></span>
+              <button class="btn soft sm" id="btnRecap" type="button">继续拍摄</button>
+            </div>`:`<div class="up-drop" id="upDrop">
               <div class="ud-ic">${icon('upload',24)}</div>
               <b>拖拽文件到这里，或点击选择</b>
               <span>笔记照片、试卷扫描、Word / PDF / TXT</span>
               <span class="browse">从本地选择文件</span>
-            </div>
+            </div>`}
             <div class="file-list" id="fileList">${upload.files.map((f,i)=>fileChip(f,i)).join('')}</div>
             <label class="switch-row"><input type="checkbox" id="autoCrop" ${upload.autoCrop!==false?'checked':''}> 自动裁边：去掉桌面、阴影与多余留白</label>
           </div>
@@ -3509,6 +3529,8 @@ function renderUpload(){
   }
   m.innerHTML=head+stepBar(upload.step)+`<div class="modal-body">${body}</div>`+foot;
   if(upload.step===1){
+    const recap=$('#btnRecap');
+    if(recap) recap.addEventListener('click',()=>{ const f=$('#cameraInput'); if(f){ f.value=''; f.click(); } });
     const drop=$('#upDrop');
     if(drop){
       drop.addEventListener('click',()=>$('#fileInput').click());
@@ -5369,7 +5391,9 @@ function bindUploadEvents(){
   });
   $('#cameraInput').addEventListener('change',e=>{
     const files=[...e.target.files]; e.target.value='';
-    if(files.length) openUpload('file',files);
+    if(!files.length) return;
+    if(upload&&upload.mode==='camera'&&upload.step===1) addFiles(files);
+    else openUpload('camera',files);
   });
 
   const um=$('#uploadModal');
@@ -6334,7 +6358,7 @@ const AIT = (()=>{
     el.style.display='flex';
     el.innerHTML=list.map((a,i)=>{
       const cls=a.status==='ok'?'ok':a.status==='err'?'err':'';
-      const meta=a.status==='ok'?((a.text||'').length+' 字'):(a.status==='err'?'失败':'解析中');
+      const meta=a.status==='ok'?((a.text||'').length+' 字'):(a.status==='err'?(a.tag||'解析失败'):'解析中');
       return `<span class="ait-chip ${cls}" title="${esc(a.note||'')}"><span>${esc(a.name)}</span><em>${meta}</em><button type="button" data-ait="rmatt" data-i="${i}" aria-label="移除附件">×</button></span>`;
     }).join('');
   }
@@ -6688,14 +6712,56 @@ const AIT = (()=>{
   }
 
   /* ---------- 附件 ---------- */
+  function needsOcr(f){
+    return /\.pdf$/i.test((f&&f.name)||'')||/^image\//i.test((f&&f.type)||'');
+  }
+  function ocrBlockNote(){
+    if(ocrStatus.blocked) return '图片 / PDF 需用本机版打开：双击本机 index.html 后再传；也可直接粘贴文字或上传 TXT、DOCX';
+    if(ocrStatus.state==='offline') return '本机识别服务未启动：双击「启动识别服务.command」后再传图片；也可直接粘贴文字或上传 TXT、DOCX';
+    return '识别服务正在检测，请稍后重试；也可直接粘贴文字或上传 TXT、DOCX';
+  }
+  function showFileHint(text){
+    const el=$a('aiFileHint'); if(!el) return;
+    if(!text){ el.hidden=true; el.textContent=''; el.className='ait-hintline'; return; }
+    el.hidden=false; el.textContent=text; el.className='ait-hintline warn';
+  }
+  function errTag(note){
+    const n=String(note||'');
+    if(/MB/.test(n)) return '超出上限';
+    if(/识别|OCR/.test(n)) return '识别失败';
+    if(/字数/.test(n)) return '超字数';
+    if(/类型/.test(n)) return '不支持';
+    return '解析失败';
+  }
   async function addFiles(files){
     const list=attList();
-    const arr=Array.prototype.slice.call(files||[]);
+    let arr=Array.prototype.slice.call(files||[]);
+    if(!arr.length) return;
+    // 图片 / PDF 依赖本机识别服务：不可用时只给一条引导，不生成注定失败的附件
+    if(arr.some(needsOcr)){
+      if(ocrStatus.state==='unknown'){
+        showFileHint('正在检测本机识别服务…');
+        await checkOcr(true);
+      }
+      if(ocrStatus.state!=='online'){
+        const keep=arr.filter(f=>!needsOcr(f));
+        showFileHint(ocrBlockNote());
+        if(!keep.length){ renderChips(); updateSendBtn(); $a('aiInput')&&$a('aiInput').focus(); return; }
+        arr=keep;
+      }else{
+        showFileHint('');
+      }
+    }else{
+      showFileHint('');
+    }
+    if(list.length>=LIMITS.files){ toast('每条消息最多 '+LIMITS.files+' 个附件',false); return; }
+    const errs=[];
     for(const f of arr){
-      if(list.filter(a=>a.status!=='err').length>=LIMITS.files){ toast('每条消息最多 '+LIMITS.files+' 个附件',false); break; }
+      if(list.length>=LIMITS.files){ errs.push('每条消息最多 '+LIMITS.files+' 个附件'); break; }
       if(f.size>LIMITS.fileMB*1024*1024){
-        list.push({name:f.name,size:f.size,status:'err',note:'超过 '+LIMITS.fileMB+'MB',text:''});
-        renderChips(); continue;
+        const note='超过 '+LIMITS.fileMB+'MB';
+        list.push({name:f.name,size:f.size,status:'err',tag:'超出上限',note:note,text:''});
+        errs.push(f.name+'：'+note); renderChips(); continue;
       }
       const rec={name:f.name,size:f.size,status:'loading',note:'',text:''};
       list.push(rec); renderChips(); updateSendBtn();
@@ -6705,15 +6771,19 @@ const AIT = (()=>{
         rec.text=rec.text.trim(); rec.status='ok';
       }catch(e){
         rec.status='err'; rec.note=(e&&e.message)||'解析失败';
-        toast(f.name+'：'+rec.note,false);
+        rec.tag=errTag(rec.note);
+        errs.push(f.name+'：'+rec.note);
       }
       renderChips(); updateSendBtn();
+    }
+    if(errs.length){
+      toast(errs.length===1?errs[0]:(errs.length+' 个附件未成功，首个原因：'+errs[0]),false);
     }
     let total=0;
     for(const a of list){
       if(a.status!=='ok') continue;
       const room=Math.max(0,LIMITS.chars-total);
-      if(room<=0){ a.text=''; a.status='err'; a.note='超出总字数上限'; continue; }
+      if(room<=0){ a.text=''; a.status='err'; a.tag=a.tag||'超字数'; a.note='超出总字数上限'; continue; }
       if(a.text.length>room){ a.text=a.text.slice(0,room); a.note='已按上限截断'; }
       total+=a.text.length;
     }
