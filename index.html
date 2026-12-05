@@ -7491,6 +7491,7 @@ const AIT = (()=>{
   }
   function switchSubject(next){
     if(curSubj) drafts[curSubj]=$a('aiInput').value;
+    showFileHint('');
     curSubj=next;
     chat.activeSubject=next; saveChat();
     if(ctxState&&ctxState.subject&&ctxState.subject!==next) ctxState=null;
